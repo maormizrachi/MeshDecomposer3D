@@ -337,7 +337,7 @@ vector<std::size_t> GetGlobalHibertIndeces(vector<PointT> const &cor, PointT con
 template<typename PointT>
 vector<std::size_t> HilbertOrder3D(vector<PointT> const &cor)
 {
-    // the recursion depth of this thread (subdomains sort their points in parallel)
+    // per thread: subdomains sort in parallel
     static thread_local int recursiveCalls = 0;
     recursiveCalls++;
 

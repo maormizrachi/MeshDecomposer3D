@@ -22,7 +22,7 @@ public:
 
     virtual curve_index_t getCurveIndex(const PointT &point) const = 0;
 
-    //! \brief A curve index between the same boundaries as the point's (enough for its owner)
+    //! \brief A curve index between the same boundaries as the point's
     virtual curve_index_t getCurveIndexForOwner(const PointT &point) const
     {
         return this->getCurveIndex(point);
@@ -30,7 +30,7 @@ public:
 
     int getOwner(const PointT &point) const override
     {
-        if(!std::is_sorted(this->boundaries.cbegin(), this->boundaries.cend()))
+        if(not std::is_sorted(this->boundaries.cbegin(), this->boundaries.cend()))
         {
             DomainDecompError eo("CurveLoadBalancer::getOwner: Hilbert boundaries are not sorted");
             eo.addEntry("point", point);

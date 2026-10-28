@@ -39,9 +39,7 @@ public:
         return this->xyz2d(point.x, point.y, point.z);
     }
 
-    /*! \brief An index between the same two of the sorted `cuts` as the point's index
-        (upper_bound on `cuts` gives the same position for both), which may be cheaper to
-        find than the index itself, e.g. to tell which rank owns the point. */
+    //! \brief An index between the same two `cuts` as the point's index (enough for its owner)
     virtual inline hilbert_index_t xyz2dRepresentative(const PointT &point, const std::vector<hilbert_index_t> &cuts) const
     {
         (void)cuts;

@@ -73,33 +73,18 @@ public:
 
 	Mat33<CoordT> transpose() const;
 
-#ifdef __INTEL_COMPILER
-#pragma omp declare simd
-#endif
 	Mat33& operator+=(Mat33 const& A);
 
-#ifdef __INTEL_COMPILER
-#pragma omp declare simd
-#endif
 	Mat33& operator-=(Mat33 const& A);
 
-#ifdef __INTEL_COMPILER
-#pragma omp declare simd
-#endif
 	Mat33& operator=(Mat33 const& A);
 
-#ifdef __INTEL_COMPILER
-#pragma omp declare simd
-#endif
 	Mat33& operator*=(CoordT s);
 
 	bool operator==(Mat33 const& A) const;
 
 	CoordT J2() const;
 
-#ifdef __INTEL_COMPILER
-#pragma omp declare simd
-#endif
 	~Mat33(void) {}
 };
 
@@ -248,9 +233,6 @@ CoordT operator%(Mat33<CoordT> const& A1, Mat33<CoordT> const& A2)
 	return A1(0, 0) * A2(0, 0) + A1(0, 1) * A2(0, 1) + A1(0, 2) * A2(0, 2) + A1(1, 0) * A2(1, 0) + A1(1, 1) * A2(1, 1) + A1(1, 2) * A2(1, 2) + A1(2, 0) * A2(2, 0) + A1(2, 1) * A2(2, 1) + A1(2, 2) * A2(2, 2);
 }
 
-#ifdef __INTEL_COMPILER
-#pragma omp declare simd
-#endif
 template<typename CoordT>
 Mat33<CoordT>& Mat33<CoordT>::operator+=(Mat33<CoordT> const& A)
 {
@@ -264,9 +246,6 @@ Mat33<CoordT>& Mat33<CoordT>::operator+=(Mat33<CoordT> const& A)
 	return *this;
 }
 
-#ifdef __INTEL_COMPILER
-#pragma omp declare simd
-#endif
 template<typename CoordT>
 Mat33<CoordT>& Mat33<CoordT>::operator-=(Mat33<CoordT> const& A)
 {
@@ -280,9 +259,6 @@ Mat33<CoordT>& Mat33<CoordT>::operator-=(Mat33<CoordT> const& A)
 	return *this;
 }
 
-#ifdef __INTEL_COMPILER
-#pragma omp declare simd
-#endif
 template<typename CoordT>
 Mat33<CoordT>& Mat33<CoordT>::operator*=(CoordT d)
 {
@@ -296,9 +272,6 @@ Mat33<CoordT>& Mat33<CoordT>::operator*=(CoordT d)
 	return *this;
 }
 
-#ifdef __INTEL_COMPILER
-#pragma omp declare simd
-#endif
 template<typename CoordT>
 Mat33<CoordT>& Mat33<CoordT>::operator=(Mat33<CoordT> const& A)
 {

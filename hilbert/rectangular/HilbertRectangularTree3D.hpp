@@ -17,7 +17,7 @@
 #include "../../error.hpp"
 
 #define DEFAULT_RANKS_IN_LEAVES 4
-// Single-rank leaves extend this far beyond a rank's region (a fraction of its largest extent)
+// how far single-rank leaves reach beyond a rank's region (a fraction of its extent)
 #define REFINE_MARGIN 0.25
 #define UNDEFINED_OWNER -1
 
@@ -51,8 +51,7 @@ private:
     using RanksSet = boost::container::flat_set<int>;
 
     Node *root;
-    // The stack of a traversal, one per thread, so a tree can be searched from several
-    // threads at once (as MadVoro's thread subdomains do)
+    // one per thread: the tree is searched from several threads
     static std::vector<const Node *> &SearchStack()
     {
         thread_local std::vector<const Node *> stack;
@@ -63,38 +62,35 @@ private:
     int rank, size;
     size_t depth;
     const std::shared_ptr<HilbertConvertor3D<PointT>> convertor;
-    // Near this rank's own region (`refineBox`), leaves hold a single rank; elsewhere up to
-    // max_leaf_ranks. A sphere around this rank's points, as its searches are, then
-    // reaches only the ranks whose cells it meets, while the tree stays small for many
-    // ranks: only the few nodes that hold a rank boundary are split, and only near here.
+    // near this rank's region leaves hold a single rank, elsewhere up to max_leaf_ranks
     bool refineNearRank = false;
     BoundingBox<PointT> refineBox;
 
     bool isLeaf(int rankSpan, const BoundingBox<PointT> &box) const
     {
         if(rankSpan >= max_leaf_ranks)
+        {
             return false;
+        }
         if(rankSpan == 0 or not this->refineNearRank)
+        {
             return true;
+        }
         for(int j = 0; j < 3; j++)
         {
             if(box.getUR()[j] < this->refineBox.getLL()[j] or box.getLL()[j] > this->refineBox.getUR()[j])
+            {
                 return true;
+            }
         }
         return false;
     }
 
     void deleteTree();
 
-    void buildTreeHelper(Node *currentNode,
-                         const typename HilbertRectangularConvertor3D<PointT>::RecursionArguments &current_args,
-                         size_t currentDepth,
-                         hilbert_index_t &current_d,
-                         const std::shared_ptr<HilbertRectangularConvertor3D<PointT>> &rectConvertor,
-                         const std::vector<hilbert_index_t> &responsibilityRange);
+    void buildTreeHelper(Node *currentNode, const typename HilbertRectangularConvertor3D<PointT>::RecursionArguments &current_args, size_t currentDepth, hilbert_index_t &current_d, const std::shared_ptr<HilbertRectangularConvertor3D<PointT>> &rectConvertor, const std::vector<hilbert_index_t> &responsibilityRange);
 
-    void buildTree(const std::shared_ptr<HilbertRectangularConvertor3D<PointT>> &rectConvertor,
-                   const std::vector<hilbert_index_t> &responsibilityRange);
+    void buildTree(const std::shared_ptr<HilbertRectangularConvertor3D<PointT>> &rectConvertor, const std::vector<hilbert_index_t> &responsibilityRange);
 
     void printHelper(const Node *node, int tabs = 0) const;
 
@@ -164,7 +160,7 @@ void HilbertRectangularTree3D<PointT, max_ranks_per_leaf>::deleteTree()
             continue;
         }
 
-        if(!node->is_leaf)
+        if(not node->is_leaf)
         {
             for(const Node *child : node->children)
             {
@@ -222,13 +218,7 @@ void HilbertRectangularTree3D<PointT, max_ranks_per_leaf>::printHelper(const Nod
 }
 
 template<typename PointT, int max_ranks_per_leaf>
-void HilbertRectangularTree3D<PointT, max_ranks_per_leaf>::buildTreeHelper(
-    Node *currentNode,
-    const typename HilbertRectangularConvertor3D<PointT>::RecursionArguments &current_args,
-    size_t currentDepth,
-    hilbert_index_t &current_d,
-    const std::shared_ptr<HilbertRectangularConvertor3D<PointT>> &rectConvertor,
-    const std::vector<hilbert_index_t> &responsibilityRange)
+void HilbertRectangularTree3D<PointT, max_ranks_per_leaf>::buildTreeHelper(Node *currentNode, const typename HilbertRectangularConvertor3D<PointT>::RecursionArguments &current_args, size_t currentDepth, hilbert_index_t &current_d, const std::shared_ptr<HilbertRectangularConvertor3D<PointT>> &rectConvertor, const std::vector<hilbert_index_t> &responsibilityRange)
 {
     using DirectionVector3D = typename HilbertRectangularConvertor3D<PointT>::DirectionVector3D;
     using RecursionArguments = typename HilbertRectangularConvertor3D<PointT>::RecursionArguments;
@@ -259,8 +249,7 @@ void HilbertRectangularTree3D<PointT, max_ranks_per_leaf>::buildTreeHelper(
     const std::pair<DirectionVector3D, DirectionVector3D> &boundingBox = rectConvertor->getBoundingBox(current_args);
     const DirectionVector3D &ll = boundingBox.first;
     const DirectionVector3D &ur = boundingBox.second;
-    currentNode->boundingBox = BoundingBox<PointT>(rectConvertor->WidthHeightDepthToXYZ(ll.x, ll.y, ll.z),
-                                                   rectConvertor->WidthHeightDepthToXYZ(ur.x, ur.y, ur.z));
+    currentNode->boundingBox = BoundingBox<PointT>(rectConvertor->WidthHeightDepthToXYZ(ll.x, ll.y, ll.z), rectConvertor->WidthHeightDepthToXYZ(ur.x, ur.y, ur.z));
 
     std::pair<int, int> ranksMatching = {0, this->size - 1};
 
@@ -343,9 +332,7 @@ void HilbertRectangularTree3D<PointT, max_ranks_per_leaf>::buildTreeHelper(
             for(int i = 0; i < baseCaseLength; i++)
             {
                 currentNode->children.push_back(new Node(currentNode));
-                this->buildTreeHelper(currentNode->children.back(),
-                                      {{x, y, z}, {dax, day, daz}, {dbx, dby, dbz}, {dcx, dcy, dcz}},
-                                      currentDepth + 1, current_d, rectConvertor, responsibilityRange);
+                this->buildTreeHelper(currentNode->children.back(), {{x, y, z}, {dax, day, daz}, {dbx, dby, dbz}, {dcx, dcy, dcz}}, currentDepth + 1, current_d, rectConvertor, responsibilityRange);
                 x += baseCaseUnitDirection.x;
                 y += baseCaseUnitDirection.y;
                 z += baseCaseUnitDirection.z;
@@ -379,9 +366,7 @@ void HilbertRectangularTree3D<PointT, max_ranks_per_leaf>::buildTreeHelper(
 }
 
 template<typename PointT, int max_ranks_per_leaf>
-void HilbertRectangularTree3D<PointT, max_ranks_per_leaf>::buildTree(
-    const std::shared_ptr<HilbertRectangularConvertor3D<PointT>> &rectConvertor,
-    const std::vector<hilbert_index_t> &responsibilityRange)
+void HilbertRectangularTree3D<PointT, max_ranks_per_leaf>::buildTree(const std::shared_ptr<HilbertRectangularConvertor3D<PointT>> &rectConvertor, const std::vector<hilbert_index_t> &responsibilityRange)
 {
     hilbert_index_t d = 0;
 
@@ -391,13 +376,10 @@ void HilbertRectangularTree3D<PointT, max_ranks_per_leaf>::buildTree(
     }
 
     this->root = new Node(nullptr);
-    this->buildTreeHelper(this->root,
-                          {{0, 0, 0}, {rectConvertor->div.x, 0, 0}, {0, rectConvertor->div.y, 0}, {0, 0, rectConvertor->div.z}},
-                          0, d, rectConvertor, responsibilityRange);
+    this->buildTreeHelper(this->root, {{0, 0, 0}, {rectConvertor->div.x, 0, 0}, {0, rectConvertor->div.y, 0}, {0, 0, rectConvertor->div.z}}, 0, d, rectConvertor, responsibilityRange);
     if(this->size > 1 and not this->refineNearRank)
     {
-        // Built with up to max_leaf_ranks ranks per leaf everywhere: this rank's leaves
-        // bound its region. Build again with single-rank leaves within a margin of it.
+        // build again, with single-rank leaves near this rank's region
         PointT ll = std::numeric_limits<coord_type>::max() * PointT(1, 1, 1);
         PointT ur = std::numeric_limits<coord_type>::lowest() * PointT(1, 1, 1);
         for(const BoundingBox<PointT> &box : this->getMyBoundingBoxes())
@@ -412,7 +394,9 @@ void HilbertRectangularTree3D<PointT, max_ranks_per_leaf>::buildTree(
         {
             coord_type extent = 0;
             for(int j = 0; j < 3; j++)
+            {
                 extent = std::max<coord_type>(extent, ur[j] - ll[j]);
+            }
             const coord_type margin = REFINE_MARGIN * extent;
             this->refineBox = BoundingBox<PointT>(ll - PointT(margin, margin, margin), ur + PointT(margin, margin, margin));
             this->refineNearRank = true;
@@ -437,7 +421,7 @@ typename HilbertRectangularTree3D<PointT, max_ranks_per_leaf>::RanksSet
 HilbertRectangularTree3D<PointT, max_ranks_per_leaf>::getIntersectingRanks(const Sphere<U> &sphere) const
 {
     RanksSet result;
-    if(this->root == nullptr || !SphereBoxIntersection(this->root->boundingBox, sphere))
+    if(this->root == nullptr or not SphereBoxIntersection(this->root->boundingBox, sphere))
     {
         return result;
     }
@@ -461,7 +445,7 @@ HilbertRectangularTree3D<PointT, max_ranks_per_leaf>::getIntersectingRanks(const
         {
             for(const Node *child : node->children)
             {
-                if(child != nullptr && SphereBoxIntersection(child->boundingBox, sphere))
+                if(child != nullptr and SphereBoxIntersection(child->boundingBox, sphere))
                 {
                     nodes_stack.push_back(child);
                 }
@@ -506,7 +490,7 @@ HilbertRectangularTree3D<PointT, max_ranks_per_leaf>::getClosestFurthestPointsBy
         const Node *node = nodes_stack.back();
         nodes_stack.pop_back();
 
-        if(!node->is_leaf)
+        if(not node->is_leaf)
         {
             for(const Node *child : node->children)
             {
