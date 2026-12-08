@@ -4,9 +4,13 @@
 #ifdef RICH_MPI
 
 #include <algorithm>
+#include <boost/container/flat_set.hpp>
 #include <iostream>
+#include <memory>
 #include <string>
 #include <vector>
+
+#include <spatial_ds/utils/geometry.hpp>
 
 #include "../balance/weightedBalance3.hpp"
 #include "../error.hpp"
@@ -29,7 +33,16 @@ public:
         : LoadBalancer<PointT>(comm), ll_(ll), ur_(ur), axis_(axis)
     {}
 
+    OneDimensionalLoadBalancer(const PointT &ll, const PointT &ur, Axis axis, const std::vector<double> &bins, const MPI_Comm &comm = MPI_COMM_WORLD)
+        : LoadBalancer<PointT>(comm), ll_(ll), ur_(ur), axis_(axis), bins_(bins)
+    {}
+
     ~OneDimensionalLoadBalancer() override = default;
+
+    std::shared_ptr<LoadBalancer<PointT>> clone() const override
+    {
+        return std::make_shared<OneDimensionalLoadBalancer<PointT>>(this->ll_, this->ur_, this->axis_, this->bins_, this->comm);
+    }
 
     double Project(const PointT &point) const
     {
@@ -64,6 +77,52 @@ public:
         size_t index = static_cast<size_t>(
             std::distance(bins_.cbegin(), std::upper_bound(bins_.cbegin(), bins_.cend(), coord)));
         return static_cast<int>(std::min<size_t>(index, static_cast<size_t>(this->size - 1)));
+    }
+
+    bool providesIntersectingRanks() const override
+    {
+        return true;
+    }
+
+    boost::container::flat_set<int> getIntersectingRanks(const PointT &center, double radius) const override
+    {
+        if(bins_.size() != static_cast<size_t>(this->size))
+        {
+            DomainDecompError eo("OneDimensionalLoadBalancer: bin count does not match MPI size");
+            eo.addEntry("Bin count", bins_.size());
+            eo.addEntry("MPI size", this->size);
+            throw eo;
+        }
+
+        boost::container::flat_set<int> result;
+        Sphere<PointT> sphere(center, radius);
+        for(int candidateRank = 0; candidateRank < this->size; ++candidateRank)
+        {
+            PointT slabLower = ll_;
+            PointT slabUpper = ur_;
+            double lower = candidateRank == 0 ? Project(ll_) : bins_[candidateRank - 1];
+            double upper = candidateRank == this->size - 1 ? Project(ur_) : bins_[candidateRank];
+            switch(axis_)
+            {
+                case Axis::X:
+                    slabLower.x = lower;
+                    slabUpper.x = upper;
+                    break;
+                case Axis::Y:
+                    slabLower.y = lower;
+                    slabUpper.y = upper;
+                    break;
+                case Axis::Z:
+                    slabLower.z = lower;
+                    slabUpper.z = upper;
+                    break;
+            }
+            if(SphereBoxIntersection(BoundingBox<PointT>(slabLower, slabUpper), sphere))
+            {
+                result.insert(candidateRank);
+            }
+        }
+        return result;
     }
 
     void changeBox(const std::pair<PointT, PointT> &newBox) override
@@ -112,8 +171,15 @@ public:
 
     std::string getTypeName() const override { return type_name; }
 
-    Axis GetAxis() const { return axis_; }
-    const std::vector<double> &GetBins() const { return bins_; }
+    Axis GetAxis() const { return this->axis_; }
+    const std::vector<double> &GetBins() const { return this->bins_; }
+    const PointT &GetLowerLeft() const { return this->ll_; }
+    const PointT &GetUpperRight() const { return this->ur_; }
+
+    void SetBins(const std::vector<double> &bins)
+    {
+        this->bins_ = bins;
+    }
 
 private:
     PointT ll_, ur_;

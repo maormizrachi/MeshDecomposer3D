@@ -2,39 +2,12 @@
 #define DIST_OCT_ENVIRONMENT_AGENT_HPP
 
 
-#include <cstdlib>
-#include <cstring>
 #include <memory>
-#include <stdexcept>
 #include <spatial_ds/DistributedOctTree/DistributedOctTree.hpp>
-#include <spatial_ds/OctTree/OctTree.hpp>
 #include <vector>
 #include "HilbertCurveEnvAgent.hpp"
 
 #define RANKS_IN_LEAF 4
-
-// Process-wide default flat-routing mode (0=legacy, 1=flat M2a, 2=flat+verify) used when
-// DistributedOctEnvironmentAgent is constructed (e.g., lazily inside HilbertPointsManager before Voronoi3D can call
-// SetFlatRoutingMode on the instance). No MPI collectives here; callers agree the mode once outside this submodule.
-inline int &DistributedOctEnvFlatRoutingModeSlot()
-{
-    static int Mode = 0;
-    return Mode;
-}
-
-inline void SetDistributedOctEnvFlatRoutingMode(int Mode)
-{
-    if(Mode < 0 || Mode > 2)
-    {
-        throw std::invalid_argument("SetDistributedOctEnvFlatRoutingMode: mode must be 0, 1, or 2");
-    }
-    DistributedOctEnvFlatRoutingModeSlot() = Mode;
-}
-
-inline int GetDistributedOctEnvFlatRoutingMode()
-{
-    return DistributedOctEnvFlatRoutingModeSlot();
-}
 
 template<typename PointT>
 class DistributedOctEnvironmentAgent : public HilbertCurveEnvironmentAgent<PointT>
@@ -49,8 +22,7 @@ public:
                                           const std::shared_ptr<HilbertLoadBalancer<PointT>> &loadBalancer,
                                           const MPI_Comm &comm = MPI_COMM_WORLD)
         : HilbertCurveEnvironmentAgent<PointT>(ll, ur, loadBalancer, comm),
-          points(points),
-          flatRoutingMode_(GetDistributedOctEnvFlatRoutingMode())
+          points(points)
     {
         this->rebuildTree();
     }
@@ -61,13 +33,10 @@ public:
                                           const std::vector<PointT> &points,
                                           const std::shared_ptr<DistributedOctTree_Type> &tree,
                                           const std::shared_ptr<HilbertLoadBalancer<PointT>> &loadBalancer,
-                                          const MPI_Comm &comm = MPI_COMM_WORLD,
-                                          int flatRoutingMode = -1)
+                                          const MPI_Comm &comm = MPI_COMM_WORLD)
         : HilbertCurveEnvironmentAgent<PointT>(ll, ur, loadBalancer, comm),
           distributedOctTree(tree),
-          points(points),
-          flatRoutingMode_(flatRoutingMode >= 0 ? flatRoutingMode
-              : (tree != nullptr ? tree->GetFlatRoutingMode() : GetDistributedOctEnvFlatRoutingMode()))
+          points(points)
     {
         if(this->distributedOctTree != nullptr)
         {
@@ -77,27 +46,11 @@ public:
 
     ~DistributedOctEnvironmentAgent() = default;
 
-    inline void SetFlatRoutingMode(int Mode)
-    {
-        if(Mode < 0 || Mode > 2)
-        {
-            throw std::invalid_argument("DistributedOctEnvironmentAgent::SetFlatRoutingMode: mode must be 0, 1, or 2");
-        }
-        this->flatRoutingMode_ = Mode;
-        if(this->distributedOctTree != nullptr)
-        {
-            this->distributedOctTree->SetFlatRoutingMode(Mode);
-        }
-    }
-
-    inline int GetFlatRoutingMode() const { return this->flatRoutingMode_; }
-
     inline std::shared_ptr<HilbertCurveEnvironmentAgent<PointT>> clone(
         const std::shared_ptr<HilbertLoadBalancer<PointT>> newLoadBalancer) const override
     {
         return std::make_shared<DistributedOctEnvironmentAgent<PointT>>(
-            this->ll, this->ur, this->points, this->distributedOctTree, newLoadBalancer, this->comm,
-            this->flatRoutingMode_);
+            this->ll, this->ur, this->points, this->distributedOctTree, newLoadBalancer, this->comm);
     }
 
     inline typename EnvironmentAgent<PointT>::RanksSet getIntersectingRanks(const PointT &center, double radius) const override
@@ -142,17 +95,8 @@ public:
 private:
     inline void rebuildTree()
     {
-        if(this->flatRoutingMode_ == 0)
-        {
-            OctTree<PointT> myTree(this->ll, this->ur, this->points);
-            this->distributedOctTree = std::make_shared<DistributedOctTree_Type>(&myTree, false /* no detailed nodes info */, this->comm);
-        }
-        else
-        {
-            this->distributedOctTree = std::make_shared<DistributedOctTree_Type>(
-                this->ll, this->ur, this->points, false /* no detailed nodes info */, this->comm,
-                this->flatRoutingMode_);
-        }
+        this->distributedOctTree = std::make_shared<DistributedOctTree_Type>(
+            this->ll, this->ur, this->points, false /* no detailed nodes info */, this->comm);
         this->myRegions = this->distributedOctTree->getMyBoundingBoxes();
     }
 
@@ -167,8 +111,7 @@ private:
     // Allreduce replaces the whole rebuild.
     inline bool routingStillCovers(const std::vector<PointT> &newPoints) const
     {
-        static const bool alwaysRebuild = DistributedOctEnvironmentAgent::alwaysRebuildRequested();
-        int covered = (this->distributedOctTree == nullptr || alwaysRebuild) ? 0 : 1;
+        int covered = (this->distributedOctTree == nullptr) ? 0 : 1;
         if(covered == 1)
         {
             size_t lastBox = 0;
@@ -206,17 +149,10 @@ private:
                point[2] >= ll[2] && point[2] <= ur[2];
     }
 
-    inline static bool alwaysRebuildRequested()
-    {
-        const char *const value = std::getenv("RICH_OCT_ROUTING_ALWAYS_REBUILD");
-        return value != nullptr && value[0] != '\0' && std::strcmp(value, "0") != 0;
-    }
-
     std::shared_ptr<DistributedOctTree_Type> distributedOctTree = nullptr;
     std::vector<PointT> points;
     // Regions the current tree attributes to this rank; the reuse test.
     std::vector<BoundingBox<PointT>> myRegions;
-    int flatRoutingMode_ = 0;
 };
 
 
