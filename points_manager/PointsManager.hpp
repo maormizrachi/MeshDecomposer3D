@@ -4,10 +4,12 @@
 
 #include <algorithm>
 #include <chrono>
+#include <functional>
 #include <iostream>
 #include <memory>
 #include <numeric>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include <mpi.h>
@@ -133,6 +135,10 @@ public:
 
     virtual const std::shared_ptr<LoadBalancer<PointT>> getLoadBalancer(void) const = 0;
 
+    //! \brief A loop over n tasks the exchanges run their per-point work on (the points' owners); unset, it is serial
+    using ParallelFor = std::function<void(size_t n, const std::function<void(size_t)> &task)>;
+    inline void setParallelFor(ParallelFor loop) { this->parallelFor = std::move(loop); }
+
     inline bool didRebalance(void) const { return this->hadRebalance; }
 
     void setImbalanceTolerance(double tolerance);
@@ -161,6 +167,46 @@ protected:
     double totalWeight;
     double imbalanceTolerance = IMBALANCE_FACTOR;
     bool hadRebalance;
+    ParallelFor parallelFor;
+
+    // The exchange on one rank, where every point stays: what pointsExchange returns
+    // there, without packing the points and sending them to the rank itself
+    PointsExchangeResult<PointT, PayloadT> keepAllPoints(
+        const std::vector<PointT> &allPoints,
+        const std::vector<double> &allWeights,
+        const std::vector<PayloadT> &payloads,
+        const std::vector<size_t> &indicesToWorkWith,
+        bool sendAll) const
+    {
+        PointsExchangeResult<PointT, PayloadT> result;
+        if(sendAll)
+        {
+            const size_t n = allPoints.size();
+            result.newPoints = allPoints;
+            result.newWeights.assign(allWeights.begin(), allWeights.begin() + n);
+            result.newPayloads.assign(payloads.begin(), payloads.begin() + n);
+            result.newIndices.resize(n);
+            std::iota(result.newIndices.begin(), result.newIndices.end(), 0);
+            result.participatingIndices.assign(n, false);
+            for(const size_t &pointIdx : indicesToWorkWith)
+            {
+                result.participatingIndices[pointIdx] = true;
+            }
+        }
+        else
+        {
+            for(const size_t &pointIdx : indicesToWorkWith)
+            {
+                result.newPoints.push_back(allPoints[pointIdx]);
+                result.newWeights.push_back(allWeights[pointIdx]);
+                result.newPayloads.push_back(payloads[pointIdx]);
+                result.newIndices.push_back(pointIdx);
+            }
+            result.participatingIndices.assign(indicesToWorkWith.size(), true);
+        }
+        result.indicesToSelf = result.newIndices;
+        return result;
+    }
 
     template<typename DetermineFunc>
     PointsExchangeResult<PointT, PayloadT> pointsExchange(
@@ -337,6 +383,10 @@ PointsExchangeResult<PointT, PayloadT> PointsManager<PointT, PayloadT>::pointsEx
     ExchangeScope scope) const
 {
     const bool sendAll = (scope == ExchangeScope::AllPointsFlagIndices);
+    if(this->size == 1)
+    {
+        return this->keepAllPoints(allPoints, allWeights, payloads, indicesToWorkWith, sendAll);
+    }
     std::vector<size_t> sentIndices;
     if(sendAll)
     {
@@ -367,7 +417,14 @@ PointsExchangeResult<PointT, PayloadT> PointsManager<PointT, PayloadT>::pointsEx
         }
     }
 
-    ExchangeAnswer<ExchangePoint<PointT, PayloadT>> answer = dataExchange(data, func, this->comm);
+    const auto forEachPoint = [this](size_t n, const std::function<void(size_t)> &task)
+    {
+        if(this->parallelFor)
+            this->parallelFor(n, task);
+        else
+            MPI_serial_for()(n, task);
+    };
+    ExchangeAnswer<ExchangePoint<PointT, PayloadT>> answer = dataExchange(data, func, this->comm, forEachPoint);
 
     PointsExchangeResult<PointT, PayloadT> toReturn;
 

@@ -22,17 +22,29 @@ inline bool close2zero(double x)
     return std::abs(x) < std::numeric_limits<double>::min();
 }
 
-template<class T>
-void sort_index(const vector<T> &arr, vector<std::size_t> &res)
+// Runs task(0), ..., task(n - 1) one after another: the parallel-for of the serial
+// HilbertOrder3D
+struct SerialFor
 {
-    res.resize(arr.size());
-    for(std::size_t i = 0; i < res.size(); ++i)
+    template<typename F>
+    void operator()(std::size_t n, const F &task) const
     {
-        res[i] = i;
+        for(std::size_t i = 0; i < n; ++i)
+        {
+            task(i);
+        }
     }
-    std::sort(res.begin(), res.end(), [&arr](std::size_t a, std::size_t b) {
-        return arr[a] < arr[b];
-    });
+};
+
+// The chunks [ChunkBegin(c), ChunkBegin(c + 1)) of [0, n) that parallel loops split work into
+inline std::size_t ChunkCount(std::size_t n)
+{
+    return std::min<std::size_t>(256, std::max<std::size_t>(1, n / 4096));
+}
+
+inline std::size_t ChunkBegin(std::size_t c, std::size_t n, std::size_t chunks)
+{
+    return c * n / chunks;
 }
 
 } // namespace hilbert_detail
@@ -125,36 +137,93 @@ void AdjustPoints(vector<PointT> const &vPointsIn, vector<PointT> &vPointsOut)
 }
 
 /*!
+\brief AdjustPoints on parallelFor(n, task)'s threads, with the same arithmetic per point
+*/
+template<typename PointT, typename ParallelFor>
+void AdjustPoints(vector<PointT> const &vPointsIn, vector<PointT> &vPointsOut, const ParallelFor &parallelFor)
+{
+    const std::size_t n = vPointsIn.size();
+    vPointsOut.resize(n);
+    if(n == 0)
+    {
+        return;
+    }
+    const std::size_t chunks = hilbert_detail::ChunkCount(n);
+    vector<PointT> lower(chunks, vPointsIn.front()), upper(chunks, vPointsIn.front());
+    parallelFor(chunks, [&](std::size_t c)
+    {
+        for(std::size_t i = hilbert_detail::ChunkBegin(c, n, chunks); i < hilbert_detail::ChunkBegin(c + 1, n, chunks); ++i)
+        {
+            const PointT &point = vPointsIn[i];
+            lower[c].x = std::min(lower[c].x, point.x);
+            lower[c].y = std::min(lower[c].y, point.y);
+            lower[c].z = std::min(lower[c].z, point.z);
+            upper[c].x = std::max(upper[c].x, point.x);
+            upper[c].y = std::max(upper[c].y, point.y);
+            upper[c].z = std::max(upper[c].z, point.z);
+        }
+    });
+    PointT minimum = lower.front(), maximum = upper.front();
+    for(std::size_t c = 1; c < chunks; ++c)
+    {
+        minimum.x = std::min(minimum.x, lower[c].x);
+        minimum.y = std::min(minimum.y, lower[c].y);
+        minimum.z = std::min(minimum.z, lower[c].z);
+        maximum.x = std::max(maximum.x, upper[c].x);
+        maximum.y = std::max(maximum.y, upper[c].y);
+        maximum.z = std::max(maximum.z, upper[c].z);
+    }
+    const double scaleX = maximum.x - minimum.x;
+    const double scaleY = maximum.y - minimum.y;
+    const double scaleZ = maximum.z - minimum.z;
+    const bool flatX = hilbert_detail::close2zero(scaleX);
+    const bool flatY = hilbert_detail::close2zero(scaleY);
+    const bool flatZ = hilbert_detail::close2zero(scaleZ);
+    parallelFor(chunks, [&](std::size_t c)
+    {
+        for(std::size_t i = hilbert_detail::ChunkBegin(c, n, chunks); i < hilbert_detail::ChunkBegin(c + 1, n, chunks); ++i)
+        {
+            typename PointT::coord_type x = vPointsIn[i].x, y = vPointsIn[i].y, z = vPointsIn[i].z;
+            if(flatX)
+            {
+                x = 0;
+            }
+            else
+            {
+                x -= minimum.x;
+                x /= scaleX;
+            }
+            if(flatY)
+            {
+                y = 0;
+            }
+            else
+            {
+                y -= minimum.y;
+                y /= scaleY;
+            }
+            if(flatZ)
+            {
+                z = 0;
+            }
+            else
+            {
+                z -= minimum.z;
+                z /= scaleZ;
+            }
+            vPointsOut[i].x = x;
+            vPointsOut[i].y = y;
+            vPointsOut[i].z = z;
+        }
+    });
+}
+
+/*!
 \brief Find points with same indeces
 \param vD_sorted The input points, sorted
 \param vOut (out) The list of points with same indeces
 */
 void FindEqualIndices(vector<unsigned long long int> const &vD_sorted, vector<vector<std::size_t>> &vOut);
-
-/*! \brief Indices order after sorting of the values vector
-  \param values Vector to be sorted
-  \param indices Sorted list of indices
-*/
-template<typename T>
-void ordered(vector<T> const &values, vector<std::size_t> &indices)
-{
-    indices.resize(values.size());
-    hilbert_detail::sort_index(values, indices);
-}
-
-/*! \brief Reorder a vector according to an index vector (obtained from the 'ordered' function)
-  \param v Vector to be sorted
-  \param order Sorted list of indices
- */
-template<class T>
-void reorder(vector<T> &v, vector<std::size_t> const &order)
-{
-    vector<T> vCopy = v;
-    for(std::size_t ii = 0; ii < v.size(); ++ii)
-    {
-        v[ii] = vCopy[order[ii]];
-    }
-}
 
 inline void FindEqualIndices(vector<unsigned long long int> const &vD_sorted, vector<vector<std::size_t>> &vOut)
 {

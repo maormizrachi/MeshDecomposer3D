@@ -123,6 +123,7 @@ std::shared_ptr<PointsManager<PointT, PayloadT>> HilbertPointsManager<PointT, Pa
     clone->customIndexingIsSet = this->customIndexingIsSet;
     clone->pendingIndexing_ = this->pendingIndexing_;
     clone->lastPoints = this->lastPoints;
+    clone->parallelFor = this->parallelFor;
     if(this->envAgent != nullptr)
     {
         std::shared_ptr<HilbertLoadBalancer<PointT>> hilbertClone = clone->GetHilbertLoadBalancer();

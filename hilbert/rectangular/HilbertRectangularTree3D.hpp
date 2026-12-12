@@ -341,7 +341,7 @@ void HilbertRectangularTree3D<PointT, max_ranks_per_leaf>::buildTreeHelper(Node 
         else
         {
             rectConvertor->setRecursionArguments(current_args, currentDepth);
-            for(const RecursionArguments &nextArgs : rectConvertor->argumentsBuffer[currentDepth + 1])
+            for(const RecursionArguments &nextArgs : rectConvertor->ArgumentsBuffer()[currentDepth + 1])
             {
                 currentNode->children.push_back(new Node(currentNode));
                 this->buildTreeHelper(currentNode->children.back(), nextArgs, currentDepth + 1, current_d, rectConvertor, responsibilityRange);

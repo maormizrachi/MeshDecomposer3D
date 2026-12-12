@@ -66,7 +66,13 @@ private:
     DirectionVector3D div;
     hilbert_index_t total_points_num;
 
-    mutable std::array<std::vector<RecursionArguments>, MAX_HILBERT_DEPTH> argumentsBuffer;
+    // The recursion's scratch: each depth's sub-boxes, filled and read within one conversion. One per thread, so
+    // that threads convert at once.
+    static std::array<std::vector<RecursionArguments>, MAX_HILBERT_DEPTH> &ArgumentsBuffer()
+    {
+        thread_local std::array<std::vector<RecursionArguments>, MAX_HILBERT_DEPTH> buffer;
+        return buffer;
+    }
 
 public:
     explicit HilbertRectangularConvertor3D(const PointT &ll, const PointT &ur, size_t order);
@@ -186,7 +192,7 @@ void HilbertRectangularConvertor3D<PointT>::setRecursionArguments(const Recursio
     {
         throw DomainDecompError("Max hilbert tree depth exceeded");
     }
-    std::vector<RecursionArguments> &nextArgs = this->argumentsBuffer[currentDepth + 1];
+    std::vector<RecursionArguments> &nextArgs = ArgumentsBuffer()[currentDepth + 1];
     nextArgs.clear();
 
     if((2 * width > 3 * height) and (2 * width > 3 * depth))
@@ -274,7 +280,7 @@ bool HilbertRectangularConvertor3D<PointT>::d2xyz_helper(const RecursionArgument
     }
 
     this->setRecursionArguments(args, currentDepth);
-    for(const RecursionArguments &nextArgs : this->argumentsBuffer[currentDepth + 1])
+    for(const RecursionArguments &nextArgs : ArgumentsBuffer()[currentDepth + 1])
     {
         if(this->d2xyz_helper(nextArgs, currentDepth + 1, requested_d, current_d, result))
         {
@@ -395,7 +401,7 @@ bool HilbertRectangularConvertor3D<PointT>::xyz2d_helper(const RecursionArgument
     }
 
     this->setRecursionArguments(args, currentDepth);
-    for(const RecursionArguments &nextArgs : this->argumentsBuffer[currentDepth + 1])
+    for(const RecursionArguments &nextArgs : ArgumentsBuffer()[currentDepth + 1])
     {
         if(this->xyz2d_helper(nextArgs, currentDepth + 1, requested_point, current_d, cuts))
         {
