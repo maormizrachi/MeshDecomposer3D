@@ -40,7 +40,8 @@ public:
         const std::vector<double> &allWeights,
         const std::vector<PayloadT> &payloads,
         const std::vector<size_t> &indicesToWorkWith,
-        bool noExchange) override;
+        bool noExchange,
+        ExchangeScope scope = ExchangeScope::OnlyIndices) override;
 
     void rebalance(const std::vector<PointT> &points, const std::vector<double> &weights = std::vector<double>()) override;
 
@@ -68,7 +69,8 @@ private:
         const std::vector<double> &weights,
         const std::vector<PayloadT> &payloads,
         const std::vector<size_t> &indicesToWorkWith,
-        bool noExchange);
+        bool noExchange,
+        ExchangeScope scope);
 
     // Chooses and refreshes the sphere-rank routing agent after an exchange
     // step. Collective on this->comm.
@@ -130,6 +132,7 @@ std::shared_ptr<PointsManager<PointT, PayloadT>> HilbertPointsManager<PointT, Pa
     clone->pointsMayLeaveHilbertRanges = this->pointsMayLeaveHilbertRanges;
     clone->pendingIndexing_ = this->pendingIndexing_;
     clone->lastPoints = this->lastPoints;
+    clone->parallelFor = this->parallelFor;
     if(this->envAgent != nullptr)
     {
         std::shared_ptr<HilbertLoadBalancer<PointT>> hilbertClone = clone->GetHilbertLoadBalancer();
@@ -153,41 +156,21 @@ PointsExchangeResult<PointT, PayloadT> HilbertPointsManager<PointT, PayloadT>::e
     const std::vector<double> &allWeights,
     const std::vector<PayloadT> &payloads,
     const std::vector<size_t> &indicesToWorkWith,
-    bool noExchange)
+    bool noExchange,
+    ExchangeScope scope)
 {
     PointsExchangeResult<PointT, PayloadT> exchangeResult;
 
     if(this->envAgent != nullptr)
     {
-        if(noExchange)
+        if(noExchange or this->size == 1)
         {
-            std::vector<size_t> allIndices(allPoints.size());
-            std::iota(allIndices.begin(), allIndices.end(), size_t(0));
             // Every point stays on this rank, so the exchange result is the identity: dataExchange keeps self data
             // in input order and sends nothing. Building it directly skips packing every owned point and the
             // all-to-all count/payload collectives (noExchange is agreed collectively by the caller).
-            size_t const count = allPoints.size();
-            if(allWeights.size() < count || payloads.size() < count)
-                throw DomainDecompError("Identity exchange needs a weight and a payload for every point");
-            exchangeResult.newPoints = allPoints;
-            exchangeResult.newWeights.assign(allWeights.begin(), allWeights.begin() +
-                static_cast<std::ptrdiff_t>(count));
-            exchangeResult.newPayloads.assign(payloads.begin(), payloads.begin() +
-                static_cast<std::ptrdiff_t>(count));
-            exchangeResult.newIndices = allIndices;
-            exchangeResult.indicesToSelf = allIndices;
-            exchangeResult.participatingIndices.assign(count, true);
-
-            // A partial build still needs every owned generator as a possible
-            // geometric neighbor.  Suppressing ownership exchange must only
-            // select which cells are built, not discard passive generators
-            // from the local range search.
-            std::vector<unsigned char> participating(allPoints.size(), 0);
-            for(size_t index : indicesToWorkWith)
-                participating.at(index) = 1;
-            for(size_t i = 0; i < exchangeResult.newIndices.size(); ++i)
-                exchangeResult.participatingIndices[i] =
-                    participating.at(exchangeResult.newIndices[i]) != 0;
+            exchangeResult = this->keepAllPoints(
+                allPoints, allWeights, payloads, indicesToWorkWith,
+                scope == ExchangeScope::AllPointsFlagIndices);
         }
         else
         {
@@ -196,7 +179,7 @@ PointsExchangeResult<PointT, PayloadT> HilbertPointsManager<PointT, PayloadT>::e
                 {
                     return this->loadBalancer->getOwner(entry.point);
                 },
-                allPoints, allWeights, payloads, indicesToWorkWith);
+                allPoints, allWeights, payloads, indicesToWorkWith, scope);
         }
         this->refreshEnvironmentAgent(exchangeResult.newPoints, noExchange);
         if(this->GetHilbertLoadBalancer() == nullptr)
@@ -210,7 +193,7 @@ PointsExchangeResult<PointT, PayloadT> HilbertPointsManager<PointT, PayloadT>::e
     }
     else
     {
-        exchangeResult = this->initialize(allPoints, allWeights, payloads, indicesToWorkWith, noExchange);
+        exchangeResult = this->initialize(allPoints, allWeights, payloads, indicesToWorkWith, noExchange, scope);
     }
 
     return exchangeResult;
@@ -353,7 +336,8 @@ PointsExchangeResult<PointT, PayloadT> HilbertPointsManager<PointT, PayloadT>::i
     const std::vector<double> &weights,
     const std::vector<PayloadT> &payloads,
     const std::vector<size_t> &indicesToWorkWith,
-    bool noExchange)
+    bool noExchange,
+    ExchangeScope scope)
 {
     if(not noExchange)
     {
@@ -370,19 +354,22 @@ PointsExchangeResult<PointT, PayloadT> HilbertPointsManager<PointT, PayloadT>::i
         // pass the global array plus an ownership slice (MadCart::BuildParallel)
         // would otherwise have every rank contribute every point: the border
         // gather then moves ranks x N pairs and overflows its int byte count.
-        bool isFullIdentitySlice = (indicesToWorkWith.size() == points.size());
-        if(isFullIdentitySlice)
+        // With AllPointsFlagIndices every local point is owned, participating
+        // or not.
+        bool useAllPointsDirectly = (scope == ExchangeScope::AllPointsFlagIndices);
+        if(!useAllPointsDirectly && indicesToWorkWith.size() == points.size())
         {
+            useAllPointsDirectly = true;
             for(size_t i = 0; i < indicesToWorkWith.size(); ++i)
             {
                 if(indicesToWorkWith[i] != i)
                 {
-                    isFullIdentitySlice = false;
+                    useAllPointsDirectly = false;
                     break;
                 }
             }
         }
-        if(isFullIdentitySlice)
+        if(useAllPointsDirectly)
         {
             if(weights.size() == points.size())
             {
@@ -423,14 +410,11 @@ PointsExchangeResult<PointT, PayloadT> HilbertPointsManager<PointT, PayloadT>::i
     }
 
     PointsExchangeResult<PointT, PayloadT> exchangeResult;
-    if(noExchange)
+    if(noExchange or this->size == 1)
     {
-        exchangeResult = this->pointsExchange(
-            [this](const ExchangePoint<PointT, PayloadT> &)
-            {
-                return this->rank;
-            },
-            points, weights, payloads, indicesToWorkWith);
+        exchangeResult = this->keepAllPoints(
+            points, weights, payloads, indicesToWorkWith,
+            scope == ExchangeScope::AllPointsFlagIndices);
     }
     else
     {
@@ -439,7 +423,7 @@ PointsExchangeResult<PointT, PayloadT> HilbertPointsManager<PointT, PayloadT>::i
             {
                 return this->loadBalancer->getOwner(entry.point);
             },
-            points, weights, payloads, indicesToWorkWith);
+            points, weights, payloads, indicesToWorkWith, scope);
     }
 
     if(noExchange)

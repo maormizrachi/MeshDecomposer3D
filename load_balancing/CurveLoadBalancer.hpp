@@ -44,6 +44,12 @@ public:
         return this->segmentOwner[std::min<size_t>(index, this->segmentOwner.size() - 1)];
     }
 
+    //! \brief A curve index between the same boundaries as the point's
+    virtual curve_index_t getCurveIndexForOwner(const PointT &point) const
+    {
+        return this->getCurveIndex(point);
+    }
+
     int getOwner(const PointT &point) const override
     {
         // Segmented partitions are installed only through HilbertLoadBalancer
@@ -66,7 +72,7 @@ public:
             throw eo;
         }
 
-        return this->getOwnerOfIndex(this->getCurveIndex(point));
+        return this->getOwnerOfIndex(this->getCurveIndexForOwner(point));
     }
 };
 

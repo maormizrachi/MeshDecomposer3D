@@ -8,6 +8,7 @@
 #include "hilbertTypes.h"
 #include <memory>
 #include <string>
+#include <vector>
 
 #define MAX_HILBERT_ORDER 19
 
@@ -36,6 +37,13 @@ public:
     virtual inline hilbert_index_t xyz2d(const PointT &point) const
     {
         return this->xyz2d(point.x, point.y, point.z);
+    }
+
+    //! \brief An index between the same two `cuts` as the point's index (enough for its owner)
+    virtual inline hilbert_index_t xyz2dRepresentative(const PointT &point, const std::vector<hilbert_index_t> &cuts) const
+    {
+        (void)cuts;
+        return this->xyz2d(point);
     }
 
     virtual PointT d2xyz(hilbert_index_t d) const = 0;

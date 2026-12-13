@@ -13,6 +13,7 @@
 #include <ctime>
 #include <iostream>
 #include <cstdlib>
+#include <utility>
 #include "HilbertOrder3D_Utils.hpp"
 #include "../point_utils.hpp"
 #include "../error.hpp"
@@ -56,6 +57,11 @@ private:
 
 template<typename PointT>
 vector<std::size_t> HilbertOrder3D(vector<PointT> const &cor);
+
+/*! \brief HilbertOrder3D on parallelFor(n, task), which calls task(0), ..., task(n - 1),
+    possibly concurrently on up to `threads` threads. The order is HilbertOrder3D's. */
+template<typename PointT, typename ParallelFor>
+vector<std::size_t> HilbertOrder3D(vector<PointT> const &cor, const ParallelFor &parallelFor, unsigned threads);
 
 template<typename PointT>
 vector<std::size_t> GetGlobalHibertIndeces(vector<PointT> const &cor, PointT const &ll, PointT const &ur, size_t &Hmax);
@@ -337,7 +343,14 @@ vector<std::size_t> GetGlobalHibertIndeces(vector<PointT> const &cor, PointT con
 template<typename PointT>
 vector<std::size_t> HilbertOrder3D(vector<PointT> const &cor)
 {
-    static int recursiveCalls = 0;
+    return HilbertOrder3D(cor, hilbert_detail::SerialFor(), 1);
+}
+
+template<typename PointT, typename ParallelFor>
+vector<std::size_t> HilbertOrder3D(vector<PointT> const &cor, const ParallelFor &parallelFor, unsigned threads)
+{
+    // per thread: subdomains sort in parallel
+    static thread_local int recursiveCalls = 0;
     recursiveCalls++;
 
     if(recursiveCalls >= MAX_HILBERT_RECURSIVE_CALLS)
@@ -379,16 +392,49 @@ vector<std::size_t> HilbertOrder3D(vector<PointT> const &cor)
     int numOfIterations = EstimateHilbertIterationNum(cor);
 
     vector<PointT> vAdjustedPoints;
-    AdjustPoints(cor, vAdjustedPoints);
+    AdjustPoints(cor, vAdjustedPoints, parallelFor);
 
-    for(size_t ii = 0; ii < N; ++ii)
+    const std::size_t chunks = hilbert_detail::ChunkCount(N);
+    parallelFor(chunks, [&](std::size_t c)
     {
-        vOut[ii] = oHilbert.Hilbert3D_xyz2d(vAdjustedPoints[ii], numOfIterations + 8);
-    }
+        for(size_t ii = hilbert_detail::ChunkBegin(c, N, chunks); ii < hilbert_detail::ChunkBegin(c + 1, N, chunks); ++ii)
+        {
+            vOut[ii] = oHilbert.Hilbert3D_xyz2d(vAdjustedPoints[ii], numOfIterations + 8);
+        }
+    });
 
-    vector<std::size_t> vIndSort;
-    ordered(vOut, vIndSort);
-    reorder(vOut, vIndSort);
+    // Sorted as (key, index) pairs: equal keys keep ascending indices, so the order is one order, whatever the
+    // number of threads and however the sort splits the work
+    vector<std::pair<unsigned long long int, std::size_t>> keyed(N);
+    parallelFor(chunks, [&](std::size_t c)
+    {
+        for(size_t ii = hilbert_detail::ChunkBegin(c, N, chunks); ii < hilbert_detail::ChunkBegin(c + 1, N, chunks); ++ii)
+        {
+            keyed[ii] = {vOut[ii], ii};
+        }
+    });
+    // Sorted on parallelFor's threads: a chunk per thread with std::sort, then merged in
+    // pairs, rounds of std::inplace_merge. (Boost.Sort's parallel sorts start threads of
+    // their own, which inherit the caller's affinity: under OMP_PROC_BIND, one core.)
+    const std::size_t sortChunks = std::clamp<std::size_t>(threads, 1, N);
+    const auto sortBegin = [&](std::size_t c) { return keyed.begin() + hilbert_detail::ChunkBegin(std::min(c, sortChunks), N, sortChunks); };
+    parallelFor(sortChunks, [&](std::size_t c) { std::sort(sortBegin(c), sortBegin(c + 1)); });
+    for(std::size_t width = 1; width < sortChunks; width *= 2)
+    {
+        parallelFor((sortChunks + 2 * width - 1) / (2 * width), [&](std::size_t m)
+        {
+            std::inplace_merge(sortBegin(2 * m * width), sortBegin(2 * m * width + width), sortBegin(2 * m * width + 2 * width));
+        });
+    }
+    vector<std::size_t> vIndSort(N);
+    parallelFor(chunks, [&](std::size_t c)
+    {
+        for(size_t ii = hilbert_detail::ChunkBegin(c, N, chunks); ii < hilbert_detail::ChunkBegin(c + 1, N, chunks); ++ii)
+        {
+            vOut[ii] = keyed[ii].first;
+            vIndSort[ii] = keyed[ii].second;
+        }
+    });
 
     vector<vector<std::size_t>> vEqualIndices;
     FindEqualIndices(vOut, vEqualIndices);
