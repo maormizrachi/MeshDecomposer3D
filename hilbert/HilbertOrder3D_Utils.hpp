@@ -179,41 +179,19 @@ void AdjustPoints(vector<PointT> const &vPointsIn, vector<PointT> &vPointsOut, c
     const bool flatX = hilbert_detail::close2zero(scaleX);
     const bool flatY = hilbert_detail::close2zero(scaleY);
     const bool flatZ = hilbert_detail::close2zero(scaleZ);
+    const double safeScaleX = flatX ? 1.0 : scaleX;
+    const double safeScaleY = flatY ? 1.0 : scaleY;
+    const double safeScaleZ = flatZ ? 1.0 : scaleZ;
+    const double maskX = flatX ? 0.0 : 1.0;
+    const double maskY = flatY ? 0.0 : 1.0;
+    const double maskZ = flatZ ? 0.0 : 1.0;
     parallelFor(chunks, [&](std::size_t c)
     {
         for(std::size_t i = hilbert_detail::ChunkBegin(c, n, chunks); i < hilbert_detail::ChunkBegin(c + 1, n, chunks); ++i)
         {
-            typename PointT::coord_type x = vPointsIn[i].x, y = vPointsIn[i].y, z = vPointsIn[i].z;
-            if(flatX)
-            {
-                x = 0;
-            }
-            else
-            {
-                x -= minimum.x;
-                x /= scaleX;
-            }
-            if(flatY)
-            {
-                y = 0;
-            }
-            else
-            {
-                y -= minimum.y;
-                y /= scaleY;
-            }
-            if(flatZ)
-            {
-                z = 0;
-            }
-            else
-            {
-                z -= minimum.z;
-                z /= scaleZ;
-            }
-            vPointsOut[i].x = x;
-            vPointsOut[i].y = y;
-            vPointsOut[i].z = z;
+            vPointsOut[i].x = ((vPointsIn[i].x - minimum.x) * maskX) / safeScaleX;
+            vPointsOut[i].y = ((vPointsIn[i].y - minimum.y) * maskY) / safeScaleY;
+            vPointsOut[i].z = ((vPointsIn[i].z - minimum.z) * maskZ) / safeScaleZ;
         }
     });
 }
