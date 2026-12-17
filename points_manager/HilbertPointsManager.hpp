@@ -211,8 +211,9 @@ void HilbertPointsManager<PointT, PayloadT>::refreshEnvironmentAgent(
     }
     std::shared_ptr<HilbertLoadBalancer<PointT>> hilbertLoadBalancer = this->GetHilbertLoadBalancer();
     bool const routeByPositions = this->customIndexingIsSet || this->pointsMayLeaveHilbertRanges;
-    bool const haveOctAgent =
-        std::dynamic_pointer_cast<DistributedOctEnvironmentAgent<PointT>>(this->envAgent) != nullptr;
+    std::shared_ptr<DistributedOctEnvironmentAgent<PointT>> octAgent =
+        std::dynamic_pointer_cast<DistributedOctEnvironmentAgent<PointT>>(this->envAgent);
+    bool const haveOctAgent = (octAgent != nullptr);
     if((hilbertLoadBalancer != nullptr || this->loadBalancer == nullptr) && routeByPositions && !haveOctAgent)
     {
         // The Hilbert-range tree answers "which ranks may hold points inside
@@ -231,6 +232,10 @@ void HilbertPointsManager<PointT, PayloadT>::refreshEnvironmentAgent(
         this->envAgent = std::make_shared<DistributedOctEnvironmentAgent<PointT>>(
             this->ll, this->ur, newPoints, hilbertLoadBalancer, this->comm);
         return;
+    }
+    if(!noExchange && octAgent != nullptr)
+    {
+        octAgent->markMigrated();
     }
     this->envAgent->onExchange(newPoints);
 }

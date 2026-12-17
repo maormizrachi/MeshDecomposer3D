@@ -2,6 +2,7 @@
 #define DIST_OCT_ENVIRONMENT_AGENT_HPP
 
 
+#include <cstdint>
 #include <memory>
 #include <spatial_ds/DistributedOctTree/DistributedOctTree.hpp>
 #include <vector>
@@ -49,8 +50,11 @@ public:
     inline std::shared_ptr<HilbertCurveEnvironmentAgent<PointT>> clone(
         const std::shared_ptr<HilbertLoadBalancer<PointT>> newLoadBalancer) const override
     {
-        return std::make_shared<DistributedOctEnvironmentAgent<PointT>>(
+        auto cloned = std::make_shared<DistributedOctEnvironmentAgent<PointT>>(
             this->ll, this->ur, this->points, this->distributedOctTree, newLoadBalancer, this->comm);
+        cloned->incrementalPatchCount_ = this->incrementalPatchCount_;
+        cloned->forceRebuildNextExchange_ = this->forceRebuildNextExchange_;
+        return cloned;
     }
 
     inline typename EnvironmentAgent<PointT>::RanksSet getIntersectingRanks(const PointT &center, double radius) const override
@@ -58,20 +62,24 @@ public:
         return this->distributedOctTree->getIntersectingRanks(center, radius);
     }
 
-    // Collective. Rebuilds the routing tree from the ranks' actual points, so
-    // sphere-rank queries stay correct even when points were not exchanged to
-    // their nominal Hilbert owner.  The rebuild is skipped while every rank's
-    // points still lie inside the regions this tree already attributes to that
-    // rank: a query can then only gain candidate ranks, never miss one.
+    // Collective. Keeps the routing tree covering every rank's actual points,
+    // so sphere-rank queries stay correct even when points were not exchanged
+    // to their nominal Hilbert owner.  When all points stay inside existing
+    // `myRegions`, no tree work is needed.  When points drift across leaf
+    // boundaries into existing leaves (and no migration/patch-limit rebuild is
+    // pending), only the tiny (rank, leafNodeIdx) delta is allgathered and
+    // patched in place; full `rebuildTree()` runs only if any point hits a null
+    // octant / outside root box, after migration/rebalance, or every 32 patches.
     inline void onExchange(const std::vector<PointT> &newPoints) override
     {
         this->HilbertCurveEnvironmentAgent<PointT>::onExchange(newPoints);
         this->points = newPoints;
-        if(this->routingStillCovers(newPoints))
-        {
-            return;
-        }
-        this->rebuildTree();
+        this->updateRoutingTree(newPoints);
+    }
+
+    inline void markMigrated()
+    {
+        this->forceRebuildNextExchange_ = true;
     }
 
     inline int getOwner(const PointT &point) const override
@@ -82,6 +90,7 @@ public:
     inline void onRebalance(void) override
     {
         this->HilbertCurveEnvironmentAgent<PointT>::onRebalance();
+        this->forceRebuildNextExchange_ = true;
     }
 
     const std::shared_ptr<DistributedOctTree_Type> &getOctTree() const { return this->distributedOctTree; }
@@ -93,31 +102,47 @@ public:
     }
 
 private:
+    static constexpr size_t kMaxIncrementalPatches = 32;
+    static constexpr size_t kMaxLocalPatchesPerStep = 512;
+
     inline void rebuildTree()
     {
         this->distributedOctTree = std::make_shared<DistributedOctTree_Type>(
             this->ll, this->ur, this->points, false /* no detailed nodes info */, this->comm);
         this->myRegions = this->distributedOctTree->getMyBoundingBoxes();
+        this->incrementalPatchCount_ = 0;
+        this->forceRebuildNextExchange_ = false;
     }
 
-    // Building the distributed tree costs one MPI_Allgather per tree node -
-    // hundreds of sequential round trips - and an individual-timestep event
-    // refreshes the agent once per partial build.  Points move a small
-    // fraction of a cell between events, so most refreshes can reuse the tree.
-    // Reuse is safe exactly when every rank's points are still inside the
-    // regions the tree already attributes to that rank, because the query then
-    // still reaches every rank that holds a point in the queried sphere.  Each
-    // rank tests its own points and the verdict is agreed collectively; one
-    // Allreduce replaces the whole rebuild.
-    inline bool routingStillCovers(const std::vector<PointT> &newPoints) const
+    // Checks whether `myRegions` still covers all `newPoints`; if some points
+    // escaped into existing octree leaves, collects their leaf node IDs so all
+    // ranks can incrementally patch the tree via one small MPI_Allgatherv
+    // instead of discarding and rebuilding the full DistributedOctTree.
+    inline void updateRoutingTree(const std::vector<PointT> &newPoints)
     {
-        int covered = (this->distributedOctTree == nullptr) ? 0 : 1;
-        if(covered == 1)
+        // vote[0]: 2 = covered, 1 = patchable escape, 0 = full rebuild required
+        // vote[1]: 1 = safe to mutate tree in place (unshared & under patch limit), 0 = rebuild if escaped
+        int status = 2;
+        const bool canMutateInPlace =
+            (this->distributedOctTree != nullptr) &&
+            !this->forceRebuildNextExchange_ &&
+            (this->distributedOctTree.use_count() == 1) &&
+            (this->incrementalPatchCount_ < kMaxIncrementalPatches);
+
+        std::vector<std::int32_t> localPatchNodes;
+        std::vector<BoundingBox<PointT>> localPatchBoxes;
+
+        if(this->distributedOctTree == nullptr || this->forceRebuildNextExchange_)
+        {
+            status = 0;
+        }
+        else
         {
             size_t lastBox = 0;
+            size_t lastPatchBox = 0;
+            const size_t boxCount = this->myRegions.size();
             for(const PointT &point : newPoints)
             {
-                const size_t boxCount = this->myRegions.size();
                 bool inside = false;
                 for(size_t offset = 0; offset < boxCount; ++offset)
                 {
@@ -129,15 +154,60 @@ private:
                         break;
                     }
                 }
-                if(!inside)
+                if(inside)
                 {
-                    covered = 0;
+                    continue;
+                }
+
+                const size_t patchBoxCount = localPatchBoxes.size();
+                for(size_t offset = 0; offset < patchBoxCount; ++offset)
+                {
+                    const size_t index = (lastPatchBox + offset) % patchBoxCount;
+                    if(DistributedOctEnvironmentAgent::boxContains(localPatchBoxes[index], point))
+                    {
+                        lastPatchBox = index;
+                        inside = true;
+                        break;
+                    }
+                }
+                if(inside)
+                {
+                    continue;
+                }
+
+                if(!canMutateInPlace || localPatchNodes.size() >= kMaxLocalPatchesPerStep)
+                {
+                    status = 0;
                     break;
                 }
+
+                const std::int32_t nodeIdx = this->distributedOctTree->findContainingLeafNode(point);
+                if(nodeIdx < 0)
+                {
+                    status = 0;
+                    break;
+                }
+                status = 1;
+                localPatchNodes.push_back(nodeIdx);
+                localPatchBoxes.push_back(this->distributedOctTree->getNodeBoundingBox(nodeIdx));
+                lastPatchBox = localPatchBoxes.size() - 1;
             }
         }
-        MPI_Allreduce(MPI_IN_PLACE, &covered, 1, MPI_INT, MPI_MIN, this->comm);
-        return covered == 1;
+
+        int vote[2] = {status, canMutateInPlace ? 1 : 0};
+        MPI_Allreduce(MPI_IN_PLACE, vote, 2, MPI_INT, MPI_MIN, this->comm);
+        if(vote[0] == 2)
+        {
+            return;
+        }
+        if(vote[0] == 1 && vote[1] == 1)
+        {
+            this->distributedOctTree->patchLeafOwners(localPatchNodes);
+            this->myRegions.insert(this->myRegions.end(), localPatchBoxes.begin(), localPatchBoxes.end());
+            ++this->incrementalPatchCount_;
+            return;
+        }
+        this->rebuildTree();
     }
 
     inline static bool boxContains(const BoundingBox<PointT> &box, const PointT &point)
@@ -153,6 +223,8 @@ private:
     std::vector<PointT> points;
     // Regions the current tree attributes to this rank; the reuse test.
     std::vector<BoundingBox<PointT>> myRegions;
+    size_t incrementalPatchCount_ = 0;
+    bool forceRebuildNextExchange_ = false;
 };
 
 
