@@ -62,9 +62,9 @@ private:
     int rank, size;
     size_t depth;
     const std::shared_ptr<HilbertConvertor3D<PointT>> convertor;
-    // Owner of each responsibility-range segment; empty for positional
-    // ownership (segment i belongs to rank i).
-    std::vector<int> segmentOwner;
+    // Owner of each responsibility range; empty for positional
+    // ownership (range i belongs to rank i).
+    std::vector<int> rangeOwners;
     // near this rank's region leaves hold a single rank, elsewhere up to max_leaf_ranks
     bool refineNearRank = false;
     BoundingBox<PointT> refineBox;
@@ -101,13 +101,13 @@ public:
     HilbertRectangularTree3D(std::shared_ptr<HilbertRectangularConvertor3D<PointT>> convertor,
                              const std::vector<hilbert_index_t> &responsibilityRange,
                              const MPI_Comm &comm = MPI_COMM_WORLD,
-                             const std::vector<int> &segmentOwner = std::vector<int>())
-        : comm(comm), convertor(convertor), segmentOwner(segmentOwner)
+                             const std::vector<int> &rangeOwners = std::vector<int>())
+        : comm(comm), convertor(convertor), rangeOwners(rangeOwners)
     {
-        if(!this->segmentOwner.empty() && this->segmentOwner.size() != responsibilityRange.size())
+        if(!this->rangeOwners.empty() && this->rangeOwners.size() != responsibilityRange.size())
         {
-            DomainDecompError eo("HilbertRectangularTree3D: segment owners do not match the responsibility range");
-            eo.addEntry("segment owners", this->segmentOwner.size());
+            DomainDecompError eo("HilbertRectangularTree3D: range owners do not match the responsibility range");
+            eo.addEntry("range owners", this->rangeOwners.size());
             eo.addEntry("responsibility range", responsibilityRange.size());
             throw eo;
         }
@@ -262,10 +262,10 @@ void HilbertRectangularTree3D<PointT, max_ranks_per_leaf>::buildTreeHelper(Node 
     const DirectionVector3D &ur = boundingBox.second;
     currentNode->boundingBox = BoundingBox<PointT>(rectConvertor->WidthHeightDepthToXYZ(ll.x, ll.y, ll.z), rectConvertor->WidthHeightDepthToXYZ(ur.x, ur.y, ur.z));
 
-    // Segmented ownership: the node's leaf status and owners follow the
+    // Several ranges per rank: the node's leaf status and owners follow the
     // segments its curve range [d_start, d_end) overlaps; a leaf lists each
     // distinct owner of those segments once.
-    if(!this->segmentOwner.empty())
+    if(!this->rangeOwners.empty())
     {
         const size_t segments = responsibilityRange.size();
         auto segmentOf = [&](hilbert_index_t d)
@@ -282,7 +282,7 @@ void HilbertRectangularTree3D<PointT, max_ranks_per_leaf>::buildTreeHelper(Node 
             currentNode->owners.clear();
             for(size_t segment = firstSegment; segment <= lastSegment; segment++)
             {
-                const int owner = this->segmentOwner[segment];
+                const int owner = this->rangeOwners[segment];
                 if(std::find(currentNode->owners.begin(), currentNode->owners.end(), owner) == currentNode->owners.end())
                 {
                     currentNode->owners.push_back(owner);
@@ -296,9 +296,9 @@ void HilbertRectangularTree3D<PointT, max_ranks_per_leaf>::buildTreeHelper(Node 
 
     std::pair<int, int> ranksMatching = {0, this->size - 1};
 
-    if(!this->segmentOwner.empty())
+    if(!this->rangeOwners.empty())
     {
-        // Not a leaf under segmented ownership: fall through to the split
+        // Not a leaf with several ranges per rank: fall through to the split
         // below with a range wide enough to open this node.
         ranksMatching = {0, max_ranks_per_leaf};
     }
@@ -426,7 +426,7 @@ void HilbertRectangularTree3D<PointT, max_ranks_per_leaf>::buildTree(const std::
 
     this->root = new Node(nullptr);
     this->buildTreeHelper(this->root, {{0, 0, 0}, {rectConvertor->div.x, 0, 0}, {0, rectConvertor->div.y, 0}, {0, 0, rectConvertor->div.z}}, 0, d, rectConvertor, responsibilityRange);
-    if(this->size > 1 and this->segmentOwner.empty() and not this->refineNearRank)
+    if(this->size > 1 and this->rangeOwners.empty() and not this->refineNearRank)
     {
         // build again, with single-rank leaves near this rank's region
         PointT ll = std::numeric_limits<coord_type>::max() * PointT(1, 1, 1);

@@ -21,7 +21,7 @@ Typical use cases include assigning ownership of Lagrangian particles, rebalanci
 
 | Directory | Description |
 |-----------|-------------|
-| `load_balancing/` | `LoadBalancer` hierarchy: base class, `CurveLoadBalancer`, and `HilbertLoadBalancer` for curve-indexed domain assignment |
+| `load_balancing/` | `LoadBalancer` hierarchy: base class, `CurveLoadBalancer`, `HilbertLoadBalancer` for curve-indexed domain assignment, and `InterleavedHilbertLoadBalancer` for several curve ranges per rank |
 | `points_manager/` | `PointsManager` and `HilbertPointsManager` for distributed point exchange and rebalancing |
 | `environment/` | `EnvironmentAgent` hierarchy for owner lookup and sphere–rank intersection queries |
 | `hilbert/` | Hilbert curve ordering, convertors, and rectangular/ordinary variants |
@@ -136,6 +136,21 @@ Optional geometry mapping before Hilbert indexing:
 ```cpp
 #include "kernels/Sphere.hpp"
 manager.setIndexing(std::make_shared<const Kernelization3D::Sphere<Vec3>>(center, radius));
+```
+
+### Several curve ranges per rank
+
+`InterleavedHilbertLoadBalancer` lets a rank own several disjoint ranges of the curve. Its `rebalance()` cuts
+`piecesPerRank * size` pieces of equal weight and deals them out in turn (piece i to rank i mod size), so a cluster of
+work spreads over several ranks. `rebalanceByClasses()` instead gives every rank a fair share of every class of points
+(e.g. the time bins of individual time steps). Routing follows the ranges: `CurveLoadBalancer::getRangeOwners()` is
+empty for one range per rank and otherwise names each range's owner, and the Hilbert tree builds its leaves from it.
+
+```cpp
+#include "load_balancing/InterleavedHilbertLoadBalancer.hpp"
+auto lb = std::make_shared<InterleavedHilbertLoadBalancer<Vec3>>(convertor, indexing, 4 /* pieces per rank */);
+lb->rebalance(points, weights);
+manager.setLoadBalancer(lb);
 ```
 
 ### Sphere–rank routing agents
