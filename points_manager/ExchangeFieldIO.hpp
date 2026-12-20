@@ -12,7 +12,7 @@ namespace points_manager_detail
 {
 
 template<typename T>
-inline constexpr bool is_serializable_v = std::is_base_of_v<Serializable, T>;
+inline constexpr bool is_serializable_v = ::is_serializable_v<T>;
 
 template<typename T>
 inline constexpr bool is_exchange_field_v =

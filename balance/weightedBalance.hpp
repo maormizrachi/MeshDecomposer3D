@@ -14,7 +14,7 @@
 #include "../error.hpp"
 
 template<typename T>
-struct LocationSpecifier : public Serializable
+struct LocationSpecifier
 {
     T value;
     double weightBefore;

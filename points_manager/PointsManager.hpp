@@ -47,7 +47,7 @@ enum class ExchangeScope
 };
 
 template<typename PointT, typename PayloadT = EmptyPayload>
-struct ExchangePoint : public Serializable
+struct ExchangePoint
 {
     static_assert(
         points_manager_detail::is_exchange_field_v<PointT>,
@@ -64,7 +64,7 @@ struct ExchangePoint : public Serializable
 
     ExchangePoint() = default;
 
-    size_t dump(Serializer *serializer) const override
+    size_t dump(Serializer *serializer) const
     {
         size_t bytes = 0;
         bytes += serializer->insert(this->originalIndex);
@@ -75,7 +75,7 @@ struct ExchangePoint : public Serializable
         return bytes;
     }
 
-    size_t load(const Serializer *serializer, size_t byteOffset) override
+    size_t load(const Serializer *serializer, size_t byteOffset)
     {
         size_t bytes = 0;
         bytes += serializer->extract(this->originalIndex, byteOffset);
